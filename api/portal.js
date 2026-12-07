@@ -1,0 +1,29 @@
+const crypto=require('node:crypto');
+const page=require('../private/page');
+const courses=require('../private/courses');
+const users=[{id:'arthur',name:'Arthur Felix',role:'admin',env:'NI_ADMIN_PASSWORD'},{id:'gustavo',name:'Gustavo',role:'student',env:'NI_STUDENT_PASSWORD'}];
+const publicUser=({id,name,role})=>({id,name,role});
+const prefix='ni:v1:';const ttl=60*60*12;
+const hash=v=>crypto.createHash('sha256').update(String(v)).digest();
+const equal=(a,b)=>crypto.timingSafeEqual(hash(a),hash(b));
+const tokenKey=t=>prefix+'session:'+hash(t).toString('hex');
+function config(){if(!process.env.UPSTASH_REDIS_REST_URL||!process.env.UPSTASH_REDIS_REST_TOKEN||users.some(u=>!process.env[u.env]))throw Error('CONFIG');}
+async function db(...cmd){let r=await fetch(process.env.UPSTASH_REDIS_REST_URL,{method:'POST',headers:{Authorization:'Bearer '+process.env.UPSTASH_REDIS_REST_TOKEN,'Content-Type':'application/json'},body:JSON.stringify(cmd),signal:AbortSignal.timeout(7000)});let j=await r.json();if(!r.ok||j.error)throw Error('DB');return j.result;}
+const key=(id,k)=>prefix+k+':'+id;
+const validLesson=v=>typeof v==='string'&&/^[01]-\d{1,2}$/.test(v)&&Boolean(courses[+v.split('-')[0]]?.[+v.split('-')[1]]);
+const json=(res,code,body)=>res.status(code).json(body);
+function cookie(res,t,age){res.setHeader('Set-Cookie','ni_session='+t+'; Path=/; HttpOnly; SameSite=Strict; Max-Age='+age+(process.env.NI_LOCAL_TEST==='1'?'':'; Secure'));}
+function getToken(req){return (req.headers.cookie||'').match(/(?:^|;\s*)ni_session=([a-f0-9]{64})(?:;|$)/)?.[1];}
+function sameOrigin(req){let o=req.headers.origin;if(!o)return false;try{return new URL(o).host===req.headers.host&& (new URL(o).protocol==='https:'||process.env.NI_LOCAL_TEST==='1')}catch{return false}}
+async function readActivity(id){let v=await db('GET',key(id,'activity'));return v?JSON.parse(v):{};}
+async function done(id){return await db('SMEMBERS',key(id,'done'))||[];}
+async function activity(user,t,area,lesson){let now=Date.now();let v={last:now,area,lesson:validLesson(lesson)?lesson:null,session:hash(t).toString('hex')};await db('SET',key(user.id,'activity'),JSON.stringify(v));if(v.lesson)await db('SET',key(user.id,'lastLesson'),v.lesson);}
+module.exports=async(req,res)=>{res.setHeader('Cache-Control','private, no-store, max-age=0');res.setHeader('X-Content-Type-Options','nosniff');res.setHeader('Referrer-Policy','strict-origin-when-cross-origin');res.setHeader('X-Frame-Options','DENY');const action=typeof req.query.action==='string'?req.query.action:'';let post=['login','heartbeat','complete','logout'].includes(action);if(req.method!==(post?'POST':'GET'))return json(res,405,{error:'Método inválido.'});if(post&&!sameOrigin(req))return json(res,403,{error:'Origem inválida.'});try{config();let body=req.body||{};if(typeof body==='string'){try{body=JSON.parse(body)}catch{return json(res,400,{error:'Dados inválidos.'})}}if(!body||typeof body!=='object')return json(res,400,{error:'Dados inválidos.'});if(action==='login'){let name=String(body.name||'').trim().toLowerCase(),pw=String(body.password||'');if(name.length>80||pw.length>200)return json(res,400,{error:'Dados inválidos.'});let u=users.find(x=>x.name.toLowerCase()===name);let ip=String(req.headers['x-forwarded-for']||req.socket?.remoteAddress||'unknown').split(',')[0].trim();let rate=prefix+'rate:'+hash(ip+'|'+(u?.id||'unknown')).toString('hex');let count=await db('EVAL',"local n=redis.call('INCR',KEYS[1]); if n==1 then redis.call('EXPIRE',KEYS[1],900) end; return n",1,rate);if(count>10)return json(res,429,{error:'Muitas tentativas. Aguarde 15 minutos.'});if(!u||!equal(pw,process.env[u.env]))return json(res,401,{error:'Usuário ou senha incorretos.'});await db('DEL',rate);let t=crypto.randomBytes(32).toString('hex');await db('SET',tokenKey(t),u.id,'EX',ttl);await activity(u,t,'Entrada na academia',null);cookie(res,t,ttl);return json(res,200,{ok:true});}
+let t=getToken(req);let id=t?await db('GET',tokenKey(t)):null;let u=users.find(x=>x.id===id);if(!u){if(action==='page'){res.statusCode=302;res.setHeader('Location','/');return res.end()}return json(res,401,{error:'Entre com sua conta.'});}
+if(action==='page'){res.setHeader('Content-Type','text/html; charset=utf-8');return res.status(200).send(page(publicUser(u)))}
+if(action==='me')return json(res,200,{user:publicUser(u),done:await done(u.id),lastLesson:await db('GET',key(u.id,'lastLesson'))});
+if(action==='heartbeat'){let area=String(body.area||'').slice(0,80);if(!['Visão geral','Marketing digital','Investimentos','Videoaula','Prova final','Laboratório','Biblioteca','Administração'].includes(area))area='Academia';if(area==='Administração'&&u.role!=='admin')return json(res,403,{error:'Acesso restrito.'});await activity(u,t,area,body.lesson);return json(res,200,{ok:true})}
+if(action==='complete'){if(!validLesson(body.lesson))return json(res,400,{error:'Aula inválida.'});await db('SADD',key(u.id,'done'),body.lesson);return json(res,200,{done:await done(u.id)})}
+if(action==='admin'){if(u.role!=='admin')return json(res,403,{error:'Acesso exclusivo do administrador.'});let members=await Promise.all(users.map(async m=>{let a=await readActivity(m.id);let active=a.session?await db('GET',prefix+'session:'+a.session):null;return {...publicUser(m),last:a.last||null,area:a.area||null,lesson:a.lesson||null,online:Boolean(active===m.id&&Date.now()-a.last<90000),completed:(await done(m.id)).length}}));return json(res,200,{members})}
+if(action==='logout'){await db('DEL',tokenKey(t));cookie(res,'',0);return json(res,200,{ok:true})}
+return json(res,404,{error:'Não encontrado.'});}catch(e){if(action==='page'){res.statusCode=503;return res.end('Academia indisponível. Configure as variáveis de ambiente e o Redis na Vercel.')}return json(res,503,{error:e.message==='CONFIG'?'Configure o Redis e as senhas nas variáveis de ambiente da Vercel.':'Serviço temporariamente indisponível. Tente novamente.'})}};
