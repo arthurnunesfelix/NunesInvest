@@ -3,7 +3,7 @@
 ## Publicação na Vercel
 1. Extraia o ZIP. Envie o conteúdo da pasta (incluindo `api`, `private`, `public`, `vercel.json`, `package.json`) para um repositório **privado** no GitHub.
 2. Vercel > Add New > Project > importe esse repositório. Framework Preset: Other. Root Directory: raiz. Deixe o Output Directory conforme `vercel.json` (public). Não substitua a configuração por uma publicação estática: o login usa uma Function.
-3. Na Vercel, em Storage/Marketplace, conecte Upstash Redis ao projeto (ou crie um Redis no https://console.upstash.com/ e copie as credenciais REST). Verifique as variáveis `UPSTASH_REDIS_REST_URL` e `UPSTASH_REDIS_REST_TOKEN` no ambiente Production.
+3. Na Vercel, em Storage/Marketplace, conecte Upstash Redis ao projeto (ou crie um Redis no https://console.upstash.com/ e copie as credenciais REST). Verifique se o ambiente Production contém um par completo de variáveis: `KV_REST_API_URL` e `KV_REST_API_TOKEN` (criadas pela integração Vercel), ou `UPSTASH_REDIS_REST_URL` e `UPSTASH_REDIS_REST_TOKEN`. Não precisa duplicar, renomear ou revelar as credenciais. Atualize o código no mesmo projeto para preservar as variáveis existentes.
 4. Em Settings > Environment Variables, adicione `NI_ADMIN_PASSWORD` e `NI_STUDENT_PASSWORD` com as senhas escolhidas para Arthur Felix e Gustavo, respectivamente. Use as senhas combinadas ou, preferencialmente, senhas novas e fortes. Não publique credenciais no GitHub. A plataforma aceita somente esses dois nomes (sem distinção de maiúsculas/minúsculas).
 5. Faça Deploy/Redeploy. Abra o domínio. Se o Redis ou as senhas estiverem ausentes, o login não abrirá acesso.
 

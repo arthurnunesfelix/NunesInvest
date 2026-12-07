@@ -7,8 +7,9 @@ const prefix='ni:v1:';const ttl=60*60*12;
 const hash=v=>crypto.createHash('sha256').update(String(v)).digest();
 const equal=(a,b)=>crypto.timingSafeEqual(hash(a),hash(b));
 const tokenKey=t=>prefix+'session:'+hash(t).toString('hex');
-function config(){if(!process.env.UPSTASH_REDIS_REST_URL||!process.env.UPSTASH_REDIS_REST_TOKEN||users.some(u=>!process.env[u.env]))throw Error('CONFIG');}
-async function db(...cmd){let r=await fetch(process.env.UPSTASH_REDIS_REST_URL,{method:'POST',headers:{Authorization:'Bearer '+process.env.UPSTASH_REDIS_REST_TOKEN,'Content-Type':'application/json'},body:JSON.stringify(cmd),signal:AbortSignal.timeout(7000)});let j=await r.json();if(!r.ok||j.error)throw Error('DB');return j.result;}
+function redisConfig(){const e=process.env;if(e.UPSTASH_REDIS_REST_URL&&e.UPSTASH_REDIS_REST_TOKEN)return {url:e.UPSTASH_REDIS_REST_URL,token:e.UPSTASH_REDIS_REST_TOKEN};if(e.KV_REST_API_URL&&e.KV_REST_API_TOKEN)return {url:e.KV_REST_API_URL,token:e.KV_REST_API_TOKEN};throw Error('CONFIG');}
+function config(){redisConfig();if(users.some(u=>!process.env[u.env]))throw Error('CONFIG');}
+async function db(...cmd){const {url,token}=redisConfig();let r=await fetch(url,{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify(cmd),signal:AbortSignal.timeout(7000)});let j=await r.json();if(!r.ok||j.error)throw Error('DB');return j.result;}
 const key=(id,k)=>prefix+k+':'+id;
 const validLesson=v=>typeof v==='string'&&/^[01]-\d{1,2}$/.test(v)&&Boolean(courses[+v.split('-')[0]]?.[+v.split('-')[1]]);
 const json=(res,code,body)=>res.status(code).json(body);
